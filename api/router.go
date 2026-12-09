@@ -1,9 +1,11 @@
-// Package api exposes the HTTP surface: shorten, redirect, and stats.
+// Package api exposes the HTTP surface: shorten, redirect, stats, and deletion.
 package api
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -11,12 +13,13 @@ import (
 	"github.com/404nik/linklite/store"
 )
 
-// NewRouter wires the three endpoints onto a fresh mux:
+// NewRouter wires the endpoints onto a fresh mux:
 //
-//	POST /shorten        {"url": "https://..."} -> {"code", "short_url"}
-//	GET  /{code}         302 redirect + click count
-//	GET  /stats          all links with click counters
-func NewRouter(st *store.Store) *http.ServeMux {
+//	POST   /shorten        {"url": "https://..."} -> {"code", "short_url"}
+//	GET    /{code}         302 redirect + click count
+//	GET    /stats          all links with click counters
+//	DELETE /links/{code}   operator-only hard deletion
+func NewRouter(st *store.Store, adminToken string) *http.ServeMux {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("POST /shorten", func(w http.ResponseWriter, r *http.Request) {
@@ -47,6 +50,29 @@ func NewRouter(st *store.Store) *http.ServeMux {
 		writeJSON(w, http.StatusOK, st.All())
 	})
 
+	mux.HandleFunc("DELETE /links/{code}", func(w http.ResponseWriter, r *http.Request) {
+		if adminToken == "" {
+			httpError(w, http.StatusServiceUnavailable, "deletion unavailable")
+			return
+		}
+		if !authorizedBearer(r.Header.Get("Authorization"), adminToken) {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			httpError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+
+		code := r.PathValue("code")
+		deleted, err := st.Delete(code)
+		if err != nil {
+			httpError(w, http.StatusInternalServerError, "could not delete code")
+			return
+		}
+		if deleted {
+			log.Printf("deleted link code=%s", code)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+
 	mux.HandleFunc("GET /{code}", func(w http.ResponseWriter, r *http.Request) {
 		code := strings.TrimPrefix(r.URL.Path, "/")
 		target, err := st.Resolve(code)
@@ -62,6 +88,14 @@ func NewRouter(st *store.Store) *http.ServeMux {
 	})
 
 	return mux
+}
+
+func authorizedBearer(header, adminToken string) bool {
+	if adminToken == "" || !strings.HasPrefix(header, "Bearer ") {
+		return false
+	}
+	token := strings.TrimPrefix(header, "Bearer ")
+	return subtle.ConstantTimeCompare([]byte(token), []byte(adminToken)) == 1
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
