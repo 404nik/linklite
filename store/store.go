@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"sync"
 )
 
@@ -15,6 +16,8 @@ import (
 var ErrNotFound = errors.New("store: code not found")
 
 const codeAlphabet = "abcdefghijkmnpqrstuvwxyz23456789" // no 0/O/1/l lookalikes
+
+var syncDirectory = syncDir
 
 // Link is one shortened URL with its click counter.
 type Link struct {
@@ -75,6 +78,24 @@ func (s *Store) Resolve(code string) (string, error) {
 	return link.URL, s.flushLocked()
 }
 
+// Delete removes code and its click counter, then persists the remaining links.
+// Missing codes are successful no-ops so callers can safely retry deletes.
+func (s *Store) Delete(code string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	link, ok := s.links[code]
+	if !ok {
+		return false, nil
+	}
+	delete(s.links, code)
+	if err := s.flushLocked(); err != nil {
+		s.links[code] = link
+		_ = s.flushLocked()
+		return false, err
+	}
+	return true, nil
+}
+
 // All returns every link, for the stats endpoint.
 func (s *Store) All() []*Link {
 	s.mu.RLock()
@@ -111,5 +132,44 @@ func (s *Store) flushLocked() error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(s.path, data, 0o644)
+
+	dir := filepath.Dir(s.path)
+	base := filepath.Base(s.path)
+	tmp, err := os.CreateTemp(dir, base+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	committed := false
+	defer func() {
+		if !committed {
+			_ = os.Remove(tmpName)
+		}
+	}()
+
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, s.path); err != nil {
+		return err
+	}
+	committed = true
+	return syncDirectory(dir)
+}
+
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
 }

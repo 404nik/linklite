@@ -26,7 +26,7 @@ func main() {
 		log.Fatalf("open store: %v", err)
 	}
 
-	mux := api.NewRouter(st)
+	mux := api.NewRouter(st, os.Getenv("LINKLITE_ADMIN_TOKEN"))
 	log.Printf("linklite listening on %s (data: %s)", addr, dataFile)
 	log.Fatal(http.ListenAndServe(addr, mux))
 }
