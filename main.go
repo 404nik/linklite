@@ -4,6 +4,7 @@ package main
 
 import (
 	"log"
+	"log/slog"
 	"net/http"
 	"os"
 
@@ -26,7 +27,11 @@ func main() {
 		log.Fatalf("open store: %v", err)
 	}
 
-	mux := api.NewRouter(st)
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	mux, err := api.NewRouter(st, api.AuthConfig{LegacyToken: os.Getenv("LINKLITE_LEGACY_TOKEN")}, logger)
+	if err != nil {
+		log.Fatalf("configure router: %v", err)
+	}
 	log.Printf("linklite listening on %s (data: %s)", addr, dataFile)
 	log.Fatal(http.ListenAndServe(addr, mux))
 }
