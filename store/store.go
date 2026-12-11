@@ -17,6 +17,8 @@ var ErrNotFound = errors.New("store: code not found")
 
 const codeAlphabet = "abcdefghijkmnpqrstuvwxyz23456789" // no 0/O/1/l lookalikes
 
+var syncDirectory = syncDir
+
 // Link is one shortened URL with its click counter.
 type Link struct {
 	Code   string `json:"code"`
@@ -88,6 +90,7 @@ func (s *Store) Delete(code string) (bool, error) {
 	delete(s.links, code)
 	if err := s.flushLocked(); err != nil {
 		s.links[code] = link
+		_ = s.flushLocked()
 		return false, err
 	}
 	return true, nil
@@ -159,8 +162,7 @@ func (s *Store) flushLocked() error {
 		return err
 	}
 	committed = true
-	_ = syncDir(dir)
-	return nil
+	return syncDirectory(dir)
 }
 
 func syncDir(dir string) error {

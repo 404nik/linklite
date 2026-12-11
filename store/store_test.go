@@ -165,6 +165,45 @@ func TestDeleteRollbackOnPersistenceFailure(t *testing.T) {
 	}
 }
 
+func TestDeleteRollbackOnDirectorySyncFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "links.json")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, err := s.Shorten("https://example.com/dirsync")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wantErr := errors.New("sync dir failed")
+	originalSyncDirectory := syncDirectory
+	syncDirectory = func(string) error { return wantErr }
+	t.Cleanup(func() { syncDirectory = originalSyncDirectory })
+
+	deleted, err := s.Delete(link.Code)
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("Delete err = %v, want %v", err, wantErr)
+	}
+	if deleted {
+		t.Fatal("deleted = true, want false")
+	}
+	links := s.All()
+	if len(links) != 1 || links[0].Code != link.Code || links[0].URL != link.URL {
+		t.Fatalf("links after failed directory sync = %+v, want restored link", links)
+	}
+
+	syncDirectory = originalSyncDirectory
+	reopened, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	links = reopened.All()
+	if len(links) != 1 || links[0].Code != link.Code || links[0].URL != link.URL {
+		t.Fatalf("reopened links after failed directory sync = %+v, want restored link", links)
+	}
+}
+
 func TestFlushWritesValidAtomicSnapshot(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "links.json")
 	s, err := Open(path)
